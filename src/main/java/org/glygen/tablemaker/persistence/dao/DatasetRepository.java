@@ -66,8 +66,8 @@ public interface DatasetRepository extends JpaRepository<Dataset, Long>, JpaSpec
 	@Query("select count(g) from DatasetGlycoproteinMetadataRecord g where g.dataset.head = true and g.dataset.dataset.datasetId = :datasetId")
 	public long getGlycoproteinMetadataCount(@Param("datasetId")Long datasetId);
 	
-	@Query("select count(distinct r.glytoucanId) " +
-		       "from DatasetVersion dv join dv.records r  WHERE dv.head = true")
+	@Query("select distinct r.glytoucanId " +
+		       "from DatasetVersion dv join dv.records r  WHERE dv.head = true and (dv.dataset.retracted is null or dv.dataset.retracted = false)")
 	public List<String> getAllPublicGlytoucanIds ();
 	
 	@Query("Select DISTINCT d.datasetId FROM Dataset d WHERE d.user = :user")
