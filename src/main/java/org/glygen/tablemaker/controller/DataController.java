@@ -1950,7 +1950,7 @@ public class DataController {
     	int i=1;
     	for (GlycanView g: gList) {
     		try {
-	    		ResponseEntity<SuccessResponse<Glycan>> response = addGlycan (g, g.getType() != null ? g.getType() : compositionType);
+	    		ResponseEntity<SuccessResponse<Glycan>> response = addGlycan (g, g.getType() != null ? g.getType() : compositionType, tag);
 	    		Glycan added = response.getBody().getData();
 	    		allAdded.add(added);
     		} catch (DuplicateException e) {
@@ -1978,7 +1978,10 @@ public class DataController {
     public ResponseEntity<SuccessResponse<Glycan>> addGlycan(@Valid @RequestBody GlycanView g,
     		@Parameter(required=false, description="composition type")
 			@RequestParam (required=false, defaultValue="BASE")
-			CompositionType compositionType) {
+			CompositionType compositionType,
+			@Parameter(required=false, description="tag for the glycans")
+			@RequestParam (required=false)
+			String tag) {
         if ((g.getSequence() == null || g.getSequence().isEmpty()) 
                 && (g.getGlytoucanID() == null || g.getGlytoucanID().isEmpty())
                 && (g.getComposition() == null || g.getComposition().isEmpty())) {
@@ -2120,7 +2123,12 @@ public class DataController {
         // save the glycan
         glycan.setDateCreated(new Date());
         glycan.setUser(user);
+        
         Glycan added = glycanRepository.save(glycan);
+        ArrayList<Glycan> allAdded = new ArrayList<>();
+        allAdded.add(added);
+        
+        glycanManager.addTagToGlycans(allAdded, tag, user);
         
         if (added != null) {
             createImageForGlycan(imageLocation, scheme+glymage, added, errorReportingService);
