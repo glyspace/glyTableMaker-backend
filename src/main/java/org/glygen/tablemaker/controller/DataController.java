@@ -3525,6 +3525,7 @@ public class DataController {
         					throw new IllegalArgumentException ("Could not import collection from the given file "
         							+ "since there is an invalid (or archived) glytoucanid " + glycan.getGlytoucanID());
         				}
+        				glycan.setStatus(RegistrationStatus.ALREADY_IN_GLYTOUCAN);
             		}
             		
             		if (glycan.getTags() != null) {

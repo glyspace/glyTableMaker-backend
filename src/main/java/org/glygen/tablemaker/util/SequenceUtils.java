@@ -714,11 +714,13 @@ public class SequenceUtils {
 		} catch (SugarImporterException | GlycanFilterException e) {
 			e.printStackTrace();
 		}
-		
+
 		Map<org.glyspace.glytablemaker.composition.ResidueType, Integer> residueMap = new HashMap<>();
 		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.HEX, 2);
-		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.PME, 1);
-		System.out.println ("Converted WURCS for composition: " + SequenceUtils.toWurcs(residueMap, "H2mP", CompositionType.DEFINED));
+		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.HEXNAC, 3);
+		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.NEUAC, 1);
+		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.SULFATE, 1);
+		System.out.println ("Converted WURCS for composition: " + SequenceUtils.toWurcs(residueMap, "H2mP", CompositionType.GLYGEN));
 	}
     
 }

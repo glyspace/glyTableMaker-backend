@@ -842,31 +842,26 @@ public class UtilityController {
     }
 	
 	public static GlycanCartoon getCartoon (String glytoucanId, GlycanImageRepository glycanImageRepository, 
-			String imageLocation, String glymageUrl, ErrorReportingService errorReportingService) {
-		try {
-        	List<GlycanImageEntity> images = glycanImageRepository.findByGlytoucanId(glytoucanId.trim());
-        	if (images != null && images.size() > 0) {
-        		GlycanImageEntity image = images.get(0);
-        		Long glycanId = images.get(0).getGlycanId();
-        		try {
-        			return DataController.getImageForGlycan(imageLocation, glycanId);
-        		} catch (DataNotFoundException e) {
-        			// generate and save
-        			Glycan glycan = new Glycan();
-        			glycan.setGlycanId(glycanId);
-        			glycan.setWurcs(image.getWurcs());
-        			glycan.setGlytoucanID(image.getGlytoucanId());
-        			DataController.createImageForGlycan(imageLocation, glymageUrl, glycan, errorReportingService);
-        			
-        			return DataController.getImageForGlycan(imageLocation, glycanId);             
-        		}	
-        	} else {
-        		throw new DataNotFoundException("Invalid Input: Glycan with the given glytoucan id cannot be located");
-        	}	
-        } catch (Exception e) {    
-        	logger.error("Error getting cartoon for " + glytoucanId, e);
-            throw new IllegalArgumentException("Invalid Input: Not a valid glytoucan id");
-        }
+		String imageLocation, String glymageUrl, ErrorReportingService errorReportingService) {
+    	List<GlycanImageEntity> images = glycanImageRepository.findByGlytoucanId(glytoucanId.trim());
+    	if (images != null && images.size() > 0) {
+    		GlycanImageEntity image = images.get(0);
+    		Long glycanId = images.get(0).getGlycanId();
+    		try {
+    			return DataController.getImageForGlycan(imageLocation, glycanId);
+    		} catch (DataNotFoundException e) {
+    			// generate and save
+    			Glycan glycan = new Glycan();
+    			glycan.setGlycanId(glycanId);
+    			glycan.setWurcs(image.getWurcs());
+    			glycan.setGlytoucanID(image.getGlytoucanId());
+    			DataController.createImageForGlycan(imageLocation, glymageUrl, glycan, errorReportingService);
+    			
+    			return DataController.getImageForGlycan(imageLocation, glycanId);             
+    		}	
+    	} else {
+    		throw new DataNotFoundException("Invalid Input: Glycan with the given glytoucan id cannot be located");
+    	}	
 	}
 	
 	@Operation(summary = "Retrieve protein from UniProt with the given uniprot id")
