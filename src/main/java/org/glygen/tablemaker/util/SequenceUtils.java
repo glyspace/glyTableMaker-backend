@@ -444,24 +444,16 @@ public class SequenceUtils {
     public static String toWurcs(Map<org.glyspace.glytablemaker.composition.ResidueType, Integer> composition, String original, CompositionType type) {
         // WURCS composition string, e.g. Hex:5|HexNAc:3|S:1
         StringBuilder wurcsComposition = new StringBuilder();
+        Map<org.glyspace.glytablemaker.composition.ResidueType, Integer> unsupported = new HashMap<>();
         for (Map.Entry<org.glyspace.glytablemaker.composition.ResidueType, Integer> e : composition.entrySet()) {
             if (wurcsComposition.length() > 0) {
                 wurcsComposition.append("|");
             }
-            // if composition includes PMe, we need to represent this with some other unused residue: Mur
-            if (e.getKey() == org.glyspace.glytablemaker.composition.ResidueType.PME) {
-            	wurcsComposition.append("Mur").append(":").append(e.getValue());
-            } else {
-            	wurcsComposition.append(e.getKey().getWurcsName()).append(":").append(e.getValue());
-            }
+            wurcsComposition.append(e.getKey().getWurcsName()).append(":").append(e.getValue());
         }
         try {
         	Composition compo = CompositionUtils.parse(wurcsComposition.toString());
             String strWURCS = CompositionConverter.toWURCS(compo);  // DEFINED
-            // we need to replace Mur with PMe before returning WURCS
-            //TODO how to handle conversion to unknown (BASE) and GLYGEN form?
-            //strWURCS = strWURCS.replaceAll(Pattern.quote("a2122h-1x_1-5_2*N_3*OC^RCO/4=O/3C"),
-            //        "*OPOC/3O/3=O_");
             switch (type) {
             case BASE:
             	strWURCS = toUnknownForm(strWURCS);
@@ -491,10 +483,6 @@ public class SequenceUtils {
             default:
             	break;
             }
-            
-            // we need to replace Mur with PMe before returning WURCS
-            //strWURCS = strWURCS.replaceAll(Pattern.quote("a2122h-1x_1-5_2*N_3*OC^RCO/4=O/3C"),
-            //        "*OPOC/3O/3=O_");
             
             return strWURCS;
         } catch (Exception e) {
@@ -719,8 +707,8 @@ public class SequenceUtils {
 		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.HEX, 2);
 		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.HEXNAC, 3);
 		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.NEUAC, 1);
-		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.SULFATE, 1);
-		System.out.println ("Converted WURCS for composition: " + SequenceUtils.toWurcs(residueMap, "H2mP", CompositionType.GLYGEN));
+		residueMap.put(org.glyspace.glytablemaker.composition.ResidueType.PME, 2);
+		System.out.println ("Converted WURCS for composition: " + SequenceUtils.toWurcs(residueMap, "H2N3SmP", CompositionType.GLYGEN));
 	}
     
 }
