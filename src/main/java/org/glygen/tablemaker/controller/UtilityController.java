@@ -16,6 +16,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 
@@ -818,6 +819,17 @@ public class UtilityController {
         } else {
         	try {
         		Long glycanId = Long.parseLong(glytoucanId);
+        		try {
+        			cartoon = DataController.getImageForGlycan(imageLocation, glycanId);
+        		} catch (DataNotFoundException e) {
+        			// generate and save
+        			Optional<Glycan> found = glycanRepository.findById(glycanId);
+        			if (found.isPresent()) {
+	        			DataController.createImageForGlycan(imageLocation, scheme+glymage, found.get(), errorReportingService);
+	        			
+	        			cartoon =  DataController.getImageForGlycan(imageLocation, glycanId);
+        			}
+        		}	
         		cartoon = DataController.getImageForGlycan(imageLocation, glycanId);
         	} catch (NumberFormatException e) {
         		throw new DataNotFoundException("Invalid Input: Glycan with the given glytoucan id cannot be located");

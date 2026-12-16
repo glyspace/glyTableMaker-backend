@@ -388,7 +388,7 @@ public class SequenceUtils {
     	return null;
     }*/
     
-    public static Composition getWurcsCompositionFromGlycoGenius (String sequence) throws DictionaryException, CompositionParseException {
+    public static String getWurcsCompositionFromGlycoGenius (String sequence, CompositionType type) throws DictionaryException, CompositionParseException {
     	if (sequence != null) {
 			// Split into prefix and suffix
 	        String[] parts = sequence.split("\\+", 2);
@@ -434,8 +434,45 @@ public class SequenceUtils {
     			composition = composition.substring(0, composition.length()-1);
     		
     		composition += transformedSuffix;
-    		Composition compo = CompositionUtils.parse(composition);
-    		return compo;
+    		
+    		try {
+            	Composition compo = CompositionUtils.parse(composition);
+                String strWURCS = CompositionConverter.toWURCS(compo);  // DEFINED
+                switch (type) {
+                case BASE:
+                	strWURCS = toUnknownForm(strWURCS);
+                	break;
+                case GLYGEN:
+                	SugarToWURCSGraph t_s2w = new SugarToWURCSGraph();
+        			try {
+        				Sugar sugar = CompositionConverter.toSugar(compo);
+        				for (GlycoNode node: sugar.getNodes()) {
+        					if (node instanceof Monosaccharide) {
+        						Monosaccharide m = ((Monosaccharide)node);
+        						m.setRing(-1, -1);
+        						m.setAnomer(Anomer.Unknown);
+        					}
+        				}
+        				t_s2w.start(sugar);
+        			} catch (WURCSExchangeException | GlycoconjugateException e) {
+        				throw new ConversionException("Error in converting composition to Sugar object.", e);
+        			}
+        			try {
+        				WURCSFactory factory = new WURCSFactory(t_s2w.getGraph());
+        				strWURCS = factory.getWURCS();
+        			} catch (WURCSException e) {
+        				throw new ConversionException("Error in encoding the composition in WURCS.", e);
+        			}
+                	break;
+                default:
+                	break;
+                }
+                
+                return strWURCS;
+            } catch (Exception e) {
+                throw new IllegalArgumentException("GlycoGenius Composition " + sequence + " (" + composition
+                        + ") cannot be converted to WURCS: " + e.getMessage(), e);
+            }
     	}
     	
     	return null;
@@ -490,39 +527,37 @@ public class SequenceUtils {
                     + ") cannot be converted to WURCS: " + e.getMessage(), e);
         }
     }
+    
+    public static String toUnknownForm(String strWURCS) throws WURCSException {
 
-	public static String toUnknownForm(String strWURCS) throws WURCSException {
+		WURCSFactory factory = new WURCSFactory(strWURCS);
+		WURCSArray array = factory.getArray();
 
-        WURCSFactory factory = new WURCSFactory(strWURCS);
-        WURCSArray array = factory.getArray();
+		// copy array without UniqueRES
+		WURCSArray arrayNew = new WURCSArray(
+				array.getVersion(),
+				array.getUniqueRESCount(),
+				array.getRESCount(),
+				array.getLINCount(),
+				array.isComposition()
+			);
+		for (RES res : array.getRESs())
+			arrayNew.addRES(res);
+		for ( LIN lin : array.getLINs() )
+			arrayNew.addLIN(lin);
 
-        // copy array without UniqueRES
-        WURCSArray arrayNew = new WURCSArray(
-            array.getVersion(),
-            array.getUniqueRESCount(),
-            array.getRESCount(),
-            array.getLINCount(),
-            array.isComposition()
-        );
+		// add UniqueRES converted to unknown form
+		WURCSSubsumptionConverter converter = new WURCSSubsumptionConverter();
+		for (UniqueRES ures : array.getUniqueRESs()) {
+			MS ms = converter.convertAnomericCarbonToUncertain(ures);
+			UniqueRES uresNew = new UniqueRES(ures.getUniqueRESID(), ms);
+			arrayNew.addUniqueRES(uresNew);
+		}
 
-        for (RES res : array.getRESs())
-          arrayNew.addRES(res);
-
-        for ( LIN lin : array.getLINs() )
-          arrayNew.addLIN(lin);
-
-        // add UniqueRES converted to unknown form
-        WURCSSubsumptionConverter converter = new WURCSSubsumptionConverter();
-        for (UniqueRES ures : array.getUniqueRESs()) {
-          MS ms = converter.convertAnomericCarbonToUncertain(ures);
-          UniqueRES uresNew = new UniqueRES(ures.getUniqueRESID(), ms);
-          arrayNew.addUniqueRES(uresNew);
-        }
-
-        // back to WURCS
-        WURCSFactory factoryNew = new WURCSFactory(arrayNew);
-        return factoryNew.getWURCS();
-    }
+		// back to WURCS
+		WURCSFactory factoryNew = new WURCSFactory(arrayNew);
+		return factoryNew.getWURCS();
+	}
     
     public static void addCompositionInformation (Glycan glycan) {
     	String output = "";

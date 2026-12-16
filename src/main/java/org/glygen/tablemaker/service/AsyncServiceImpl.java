@@ -19,12 +19,14 @@ import java.util.concurrent.CompletableFuture;
 import org.apache.commons.io.IOUtils;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.glycoinfo.GlycanCompositionConverter.conversion.CompositionConverter;
 import org.glycoinfo.GlycanCompositionConverter.structure.Composition;
+import org.glycoinfo.GlycanCompositionConverter.utils.CompositionUtils;
 import org.glygen.tablemaker.controller.DataController;
 import org.glygen.tablemaker.exception.BatchUploadException;
 import org.glygen.tablemaker.exception.DuplicateException;
@@ -45,6 +47,7 @@ import org.glygen.tablemaker.persistence.protein.MultipleGlycanOrder;
 import org.glygen.tablemaker.persistence.protein.Position;
 import org.glygen.tablemaker.persistence.protein.SitePosition;
 import org.glygen.tablemaker.util.GlytoucanUtil;
+import org.glygen.tablemaker.util.ProteinProspector;
 import org.glygen.tablemaker.util.SequenceUtils;
 import org.glygen.tablemaker.util.UniProtUtil;
 import org.glygen.tablemaker.view.ExcelFileWrapper;
@@ -114,6 +117,19 @@ public class AsyncServiceImpl implements AsyncService {
                 if (sequence == null || sequence.trim().isEmpty())
                     continue;
                 count++;
+                if (format == SequenceFormat.PPCOMPOSITION) {  // first convert to WURCS 
+                	String composition = ProteinProspector.parseModification(sequence.trim());
+                	try {
+    	            	Composition compo = CompositionUtils.parse(composition);
+    	     	       	String strWURCS = CompositionConverter.toWURCS(compo);
+    	     	       	strWURCS = SequenceUtils.toUnknownForm(strWURCS);
+    	     	       	sequence = strWURCS;
+    	     	       	format = SequenceFormat.WURCS;
+    	        	} catch (Exception e) {
+                		throw new IllegalArgumentException("ProteinProspector sequence is not valid. Reason: " + e.getMessage());
+                	}
+                	
+                } 
                 try {
                 	//  parse and add glycan
                 	GlycanView g = new GlycanView();
@@ -147,6 +163,7 @@ public class AsyncServiceImpl implements AsyncService {
                 } catch (Exception e) {
                 	errors.add(new UploadErrorEntity(count+"", e.getMessage(), sequence));
                 }
+                
             }
             if (tag != null && !tag.trim().isEmpty()) {
             	glycanManager.addTagToGlycans(allGlycans, tag, user);
@@ -258,6 +275,109 @@ public class AsyncServiceImpl implements AsyncService {
 			List<UploadErrorEntity> errors = new ArrayList<>();
 			errors.add(new UploadErrorEntity(null, "File is not valid. Reason: " + e.getMessage(), null));
             return CompletableFuture.failedFuture(new BatchUploadException("File is not valid.", errors));
+		}
+	}
+	
+	@Override
+	@Async("GlygenAsyncExecutor")
+	public CompletableFuture<SuccessResponse<BatchUploadEntity>> addGlycanFromExcelCompositionFile(File file, BatchUploadEntity upload,
+			UserEntity user, ExcelFileWrapper excelParameters, String tag, CompositionType compType, CompositionFormatDescriptor format) {
+
+		try (Workbook workbook = WorkbookFactory.create(file)) {
+			List<UploadErrorEntity> errors = new ArrayList<>();
+			List<Glycan> allGlycans = new ArrayList<>();
+
+			int sheetNo = 0;
+			int columnNo = 0;
+			int rowNo = 0;
+			if (excelParameters != null) {
+				if (excelParameters.getSheetNumber() != null) {
+					sheetNo = excelParameters.getSheetNumber() - 1;   // 0 based index
+				} else if (excelParameters.getSheetName() != null && !excelParameters.getSheetName().isEmpty()) {
+					sheetNo = workbook.getSheetIndex(excelParameters.getSheetName().trim());
+				}
+				if (excelParameters.getColumnNo() != null)
+					columnNo = excelParameters.getColumnNo() - 1;
+				if (excelParameters.getStartRow() != null)
+					rowNo = excelParameters.getStartRow() - 1;
+			}
+			if (sheetNo < 0 || sheetNo >= workbook.getNumberOfSheets()) {
+				String which = excelParameters != null && excelParameters.getSheetNumber() == null && excelParameters.getSheetName() != null
+						? "Sheet name " + excelParameters.getSheetName()
+						: "Sheet number " + (sheetNo + 1);
+				errors.add(new UploadErrorEntity("-1", which + " is invalid", null));
+				return CompletableFuture.failedFuture(new BatchUploadException(which + " is invalid.", errors));
+			}
+			if (columnNo < 0 || rowNo < 0) {
+				errors.add(new UploadErrorEntity(null, "Column number and start row must be 1 or greater", null));
+				return CompletableFuture.failedFuture(new BatchUploadException("Column number and start row must be 1 or greater.", errors));
+			}
+
+			Sheet sheet = workbook.getSheetAt(sheetNo);
+			DataFormatter formatter = new DataFormatter();   // text of the cell as shown in Excel, whatever the cell type
+			int count = 0;
+			int countSuccess = 0;
+			for (Row row : sheet) {
+				if (row.getRowNum() < rowNo) {
+					continue;
+				}
+				Cell cell = row.getCell(columnNo);
+				String comp = cell == null ? "" : formatter.formatCellValue(cell).trim();
+				if (comp.isEmpty()) {
+					continue;   // empty cells are skipped
+				}
+				count++;
+				String rowLabel = (row.getRowNum() + 1) + "";   // the row number as Excel shows it
+				try {
+					String strWURCS = SequenceUtils.getWurcsComposition(comp, compType, format);
+					GlycanView g = new GlycanView();
+					g.setFormat(SequenceFormat.WURCS);
+					g.setSequence(strWURCS);
+					Glycan glycan = new Glycan();
+					DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+					glycan.setDateCreated(new Date());
+					glycan.setUser(user);
+					Glycan added = glycanManager.addUploadToGlycan(glycan, upload, true, user);
+					allGlycans.add(added);
+					if (added != null) {
+						DataController.createImageForGlycan(imageLocation, scheme + glymage, added, errorReportingService);
+					}
+					countSuccess++;
+				} catch (DuplicateException e) {
+					if (e.getDuplicate() != null && e.getDuplicate() instanceof Glycan) {
+						Glycan existing = (Glycan) e.getDuplicate();
+						if (allGlycans.contains(existing)) {
+							// the same glycan appears more than once in the file
+							errors.add(new UploadErrorEntity(rowLabel, "This composition is a duplicate in the file", comp));
+						} else {
+							// already in the user's list: only connect it to this upload
+							glycanManager.addUploadToGlycan(existing, upload, false, user);
+							allGlycans.add(existing);
+							countSuccess++;
+						}
+					}
+				} catch (Exception e) {
+					errors.add(new UploadErrorEntity(rowLabel, e.getMessage(), comp));
+				}
+			}
+
+			if (count == 0) {
+				errors.add(new UploadErrorEntity(null, "No compositions were found in column " + (columnNo + 1)
+						+ " of sheet " + (sheetNo + 1) + " starting from row " + (rowNo + 1), null));
+				return CompletableFuture.failedFuture(new BatchUploadException("No compositions found in the file.", errors));
+			}
+			if (tag != null && !tag.trim().isEmpty()) {
+				glycanManager.addTagToGlycans(allGlycans, tag, user);
+			}
+			if (!errors.isEmpty()) {
+				return CompletableFuture.failedFuture(new BatchUploadException("There are errors in the file", errors));
+			}
+			return CompletableFuture.completedFuture(new SuccessResponse<BatchUploadEntity>(upload,
+					countSuccess + " out of " + count + " glycans are added successfully"));
+		} catch (Exception e) {
+			List<UploadErrorEntity> errors = new ArrayList<>();
+			errors.add(new UploadErrorEntity(null, "File is not valid. Reason: " + e.getMessage(), null));
+			return CompletableFuture.failedFuture(new BatchUploadException("File is not valid.", errors));
 		}
 	}
 	
@@ -436,7 +556,8 @@ public class AsyncServiceImpl implements AsyncService {
 	@Override
 	@Async("GlygenAsyncExecutor")
 	public CompletableFuture<SuccessResponse<BatchUploadEntity>> addGlycoproteinFromByonicFile(File file, 
-			BatchUploadEntity upload, UserEntity user, String delimeter, String tag, MultipleGlycanOrder order, CompositionFormatDescriptor format) {
+			BatchUploadEntity upload, UserEntity user, String delimeter, String tag, MultipleGlycanOrder order, 
+			CompositionFormatDescriptor format, CompositionType compType) {
 		try {
 			List<UploadErrorEntity> errors = new ArrayList<>();
             List<Glycoprotein> allGlycoproteins = new ArrayList<>();
@@ -500,7 +621,7 @@ public class AsyncServiceImpl implements AsyncService {
                     	String[] glycans = glycanData.trim().split (";");
                     	for (String comp: glycans) {
                     		try {
-                    			String strWURCS = SequenceUtils.getWurcsComposition(comp, CompositionType.DEFINED, format);
+                    			String strWURCS = SequenceUtils.getWurcsComposition(comp, compType, format);
         	                	//  parse and add glycan
         	                	GlycanView g = new GlycanView();
         	                	g.setFormat(SequenceFormat.WURCS);
@@ -690,7 +811,7 @@ public class AsyncServiceImpl implements AsyncService {
 						continue;
 					}
 				}
-				Glycoprotein saved = DataController.addGlycoprotein(protein, user, glycoproteinRepository);
+				Glycoprotein saved = DataController.addGlycoprotein(protein, user, glycoproteinRepository, glycanManager);
 				Glycoprotein updated = glycanManager.addUploadToGlycoprotein(saved, upload, true, user);
 				allGlycoproteins.add(updated);
 			} catch (DuplicateException e) {
@@ -910,7 +1031,7 @@ public class AsyncServiceImpl implements AsyncService {
 						continue;
 					}
 				}
-				Glycoprotein saved = DataController.addGlycoprotein(protein, user, glycoproteinRepository);
+				Glycoprotein saved = DataController.addGlycoprotein(protein, user, glycoproteinRepository, glycanManager);
 				Glycoprotein updated = glycanManager.addUploadToGlycoprotein(saved, upload, true, user);
 				allGlycoproteins.add(updated);
 			} catch (DuplicateException e) {
@@ -930,7 +1051,7 @@ public class AsyncServiceImpl implements AsyncService {
 	@Override
 	public CompletableFuture<SuccessResponse<BatchUploadEntity>> addGlycanFromGlycoGeniusFile(File file,
 			BatchUploadEntity upload, UserEntity user, ExcelFileWrapper excelParameters,
-			String tag, SequenceFormat format) {
+			String tag, SequenceFormat format, CompositionType type) {
 		try {
 			List<UploadErrorEntity> errors = new ArrayList<>();
 			List<Glycan> allGlycans = new ArrayList<>();
@@ -966,13 +1087,13 @@ public class AsyncServiceImpl implements AsyncService {
 	                String sheetName = workbook.getSheetName(i);
 	                boolean matches = sheetName.matches("^Sample_\\d+$");
 	                if (matches) {
-	                	ResultCount result = extractGlycansFromSheet(workbook, i, rowNo, columnNo, allGlycans, added, errors, user, upload);
+	                	ResultCount result = extractGlycansFromSheet(workbook, i, rowNo, columnNo, allGlycans, added, errors, user, upload, type);
 	                	total.count += result.count;
 	                	total.countSuccess += result.countSuccess;
 	                }
 	            }
 			} else {
-				total = extractGlycansFromSheet(workbook, sheetNo, rowNo, columnNo, allGlycans, added, errors, user, upload);
+				total = extractGlycansFromSheet(workbook, sheetNo, rowNo, columnNo, allGlycans, added, errors, user, upload, type);
 			}
 			
 			if (tag != null && !tag.trim().isEmpty()) {
@@ -990,7 +1111,8 @@ public class AsyncServiceImpl implements AsyncService {
 	}  
 	
 	private ResultCount extractGlycansFromSheet (Workbook workbook, int sheetNo, int rowNo, int columnNo, 
-			List<Glycan> allGlycans, Set<String> addedGlycans, List<UploadErrorEntity> errors, UserEntity user, BatchUploadEntity upload) {
+			List<Glycan> allGlycans, Set<String> addedGlycans, List<UploadErrorEntity> errors, UserEntity user, 
+			BatchUploadEntity upload, CompositionType type) {
 		Sheet sheet = workbook.getSheetAt(sheetNo);
 		Iterator<Row> rowIterator = sheet.iterator();
 		boolean started = false;
@@ -1015,8 +1137,7 @@ public class AsyncServiceImpl implements AsyncService {
             	try {
             		addedGlycans.add(comp);
 					// parse and register glycans
-            		Composition compo = SequenceUtils.getWurcsCompositionFromGlycoGenius(comp.trim());
-					String strWURCS = CompositionConverter.toWURCS(compo);
+            		String strWURCS = SequenceUtils.getWurcsCompositionFromGlycoGenius(comp.trim(), type);
                 	//  parse and add glycan
                 	GlycanView g = new GlycanView();
                 	g.setFormat(SequenceFormat.WURCS);

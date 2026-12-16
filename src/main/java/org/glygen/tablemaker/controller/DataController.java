@@ -139,6 +139,7 @@ import org.glygen.tablemaker.persistence.table.TableReport;
 import org.glygen.tablemaker.persistence.table.TableReportDetail;
 import org.glygen.tablemaker.service.AsyncService;
 import org.glygen.tablemaker.service.ErrorReportingService;
+import org.glygen.tablemaker.service.GlycanManager;
 import org.glygen.tablemaker.service.GlycanManagerImpl;
 import org.glygen.tablemaker.service.ScheduledTasksService;
 import org.glygen.tablemaker.util.CompositionFormatValidator;
@@ -223,7 +224,8 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/data")
 public class DataController {
     
-    static Logger logger = org.slf4j.LoggerFactory.getLogger(DataController.class);
+    
+	static Logger logger = org.slf4j.LoggerFactory.getLogger(DataController.class);
     static BuilderWorkspace glycanWorkspace = new BuilderWorkspace(new GlycanRendererAWT());
     public static Map<Long, String> metadataMapping = new HashMap<Long, String>();
     static {       
@@ -286,6 +288,9 @@ public class DataController {
     
     @Autowired
     ObjectMapper objectMapper;
+    
+    @Value("${glytoucan.register}")
+    boolean REGISTER = true;
     
     
     public DataController(GlycanRepository glycanRepository, UserRepository userRepository,
@@ -2016,13 +2021,26 @@ public class DataController {
         } else if (g.getSequence() != null && !g.getSequence().trim().isEmpty()){ 
             parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
         } else { // composition
-            try {
-                boolean doNotRegister = false;
-                String strWURCS = null;
+            try { 
+                boolean doNotRegister = !REGISTER;
+                String strWURCS = null; 
                 
-                if (g.getCompositionFormat() != null) { // user selected composition format (including Byonic and single letter code)
-                	strWURCS= getWurcsFromComposition (g.getCompositionFormat(), 
-                			g.getComposition(), compositionType, user);
+                if (g.getCompositionFormat() != null) { // user selected composition format (including Byonic and single letter code)	
+                	if (g.getCompositionFormat().getName().equalsIgnoreCase("ProteinProspector Encoding")) {
+                    	String composition = ProteinProspector.parseModification(g.getSequence().trim());
+                    	try {
+        	            	Composition compo = CompositionUtils.parse(composition);
+        	     	       	strWURCS = CompositionConverter.toWURCS(compo);
+        	     	       	strWURCS = SequenceUtils.toUnknownForm(strWURCS);  //TODO should we handle other composition types?
+        	        	} catch (Exception e) {
+                    		throw new IllegalArgumentException("ProteinProspector sequence is not valid. Reason: " + e.getMessage());
+                    	}
+                	} else if (g.getCompositionFormat().getName().equalsIgnoreCase("GlycoGenius Encoding")) {
+                		strWURCS = SequenceUtils.getWurcsCompositionFromGlycoGenius(g.getComposition().trim(), compositionType);
+                	} else {
+	                	strWURCS= getWurcsFromComposition (g.getCompositionFormat(), 
+	                			g.getComposition(), compositionType, user);
+                	}
                 } else {  // this is coming from composition visual selection, directly in WURCS composition string (composition converter's expected format)
 	                switch (compositionType) {
 	                case BASE:
@@ -2057,62 +2075,52 @@ public class DataController {
 	                	compo = CompositionUtils.parse(g.getComposition().trim());
 	                	strWURCS = CompositionConverter.toWURCS(compo);
 	                	break;
-					case PROTEINPROSPECTOR:
-						g.setSequence(g.getComposition().trim());
-						g.setFormat(SequenceFormat.PPCOMPOSITION);
-						parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
-						break;
-					case GLYCOGENIUS:
-						compo = SequenceUtils.getWurcsCompositionFromGlycoGenius(g.getComposition().trim());
-						strWURCS = CompositionConverter.toWURCS(compo);
 					default:
 						break;
 	                }
                 }
                 
-                if (compositionType != CompositionType.PROTEINPROSPECTOR) {
-	                glycan.setWurcs(strWURCS);
-	                // recode the sequence
-	                WURCSValidator validator = new WURCSValidator();
-	                validator.start(glycan.getWurcs());
-	                if (validator.getReport().hasError()) {
-	                    String errorMessage = "";
-	                    for (String error: validator.getReport().getErrors()) {
-	                        errorMessage += error + ", ";
-	                    }
-	                    errorMessage = errorMessage.substring(0, errorMessage.lastIndexOf(","));
-	                    throw new IllegalArgumentException ("WURCS parse error. Details: " + errorMessage);
-	                } else {
-	                    glycan.setWurcs(validator.getReport().getStandardString());
-	                    try {
-	                    	glycan.setMass(SequenceUtils.computeMassFromWurcs(glycan.getWurcs()));
-	                    } catch (Exception e) {
-	                        logger.error("could not calculate mass for wurcs sequence ", e);
-	                        glycan.setError("Could not calculate mass. Reason: " + e.getMessage());
-	                    }
-	                }
-	                List<Glycan> existing = glycanRepository.findByWurcsIgnoreCaseAndUser(glycan.getWurcs(), user);
-	                if (existing != null && existing.size() > 0) {
-	                    throw new DuplicateException ("There is already a glycan with WURCS " + glycan.getWurcs(), null, existing.get(0));
-	                }
-	                try {
-	                	SequenceUtils.getWurcsAndGlytoucanID(glycan, null);
-	                	if (!doNotRegister && (glycan.getGlytoucanID() == null || glycan.getGlytoucanID().isEmpty())) {
-	                    	SequenceUtils.registerGlycan(glycan);
-	                    }
-	                } catch (GlytoucanAPIFailedException e) {
-	                	glycan.setStatus(RegistrationStatus.NOT_SUBMITTED_YET);
-	                	//glycan.setError("Cannot retrieve glytoucan id. Reason: " + e.getMessage());
-	                	// report the error through email
-	                	ErrorReportEntity error = new ErrorReportEntity();
-	    				error.setMessage(e.getMessage());
-	    				String additionalDetail = "";
-	    				if (e.getCause() != null) additionalDetail += e.getCause().getMessage(); 
-	    				error.setDetails("Error occurred in while adding glycan with sequence: " + glycan.getWurcs() + "\n" + additionalDetail);
-	    				error.setDateReported(new Date());
-	    				error.setTicketLabel("GlytoucanAPI");
-	    				errorReportingService.reportError(error);
-	                }
+                glycan.setWurcs(strWURCS);
+                // recode the sequence
+                WURCSValidator validator = new WURCSValidator();
+                validator.start(glycan.getWurcs());
+                if (validator.getReport().hasError()) {
+                    String errorMessage = "";
+                    for (String error: validator.getReport().getErrors()) {
+                        errorMessage += error + ", ";
+                    }
+                    errorMessage = errorMessage.substring(0, errorMessage.lastIndexOf(","));
+                    throw new IllegalArgumentException ("WURCS parse error. Details: " + errorMessage);
+                } else {
+                    glycan.setWurcs(validator.getReport().getStandardString());
+                    try {
+                    	glycan.setMass(SequenceUtils.computeMassFromWurcs(glycan.getWurcs()));
+                    } catch (Exception e) {
+                        logger.error("could not calculate mass for wurcs sequence ", e);
+                        glycan.setError("Could not calculate mass. Reason: " + e.getMessage());
+                    }
+                }
+                List<Glycan> existing = glycanRepository.findByWurcsIgnoreCaseAndUser(glycan.getWurcs(), user);
+                if (existing != null && existing.size() > 0) {
+                    throw new DuplicateException ("There is already a glycan with WURCS " + glycan.getWurcs(), null, existing.get(0));
+                }
+                try {
+                	SequenceUtils.getWurcsAndGlytoucanID(glycan, null);
+                	if (!doNotRegister && (glycan.getGlytoucanID() == null || glycan.getGlytoucanID().isEmpty())) {
+                    	SequenceUtils.registerGlycan(glycan);
+                    }
+                } catch (GlytoucanAPIFailedException e) {
+                	glycan.setStatus(RegistrationStatus.NOT_SUBMITTED_YET);
+                	//glycan.setError("Cannot retrieve glytoucan id. Reason: " + e.getMessage());
+                	// report the error through email
+                	ErrorReportEntity error = new ErrorReportEntity();
+    				error.setMessage(e.getMessage());
+    				String additionalDetail = "";
+    				if (e.getCause() != null) additionalDetail += e.getCause().getMessage(); 
+    				error.setDetails("Error occurred in while adding glycan with sequence: " + glycan.getWurcs() + "\n" + additionalDetail);
+    				error.setDateReported(new Date());
+    				error.setTicketLabel("GlytoucanAPI");
+    				errorReportingService.reportError(error);
                 }
             } catch (DictionaryException | CompositionParseException | ConversionException | WURCSException e1) {
                 throw new IllegalArgumentException (e1.getMessage());
@@ -2174,10 +2182,7 @@ public class DataController {
         
         return SequenceUtils.getWurcsComposition(composition, type, format);
 	}
-    
-    
-
-    
+        
     @Operation(summary = "Add collection", security = { @SecurityRequirement(name = "bearer-key") })
     @PostMapping("/addcollection")
     public ResponseEntity<SuccessResponse<CollectionView>> addCollection(@Valid @RequestBody CollectionView c) {
@@ -2313,11 +2318,11 @@ public class DataController {
     public ResponseEntity<SuccessResponse<Glycoprotein>> addGlycoprotein(@RequestBody GlycoproteinView gp) {
     	UserEntity user = currentUser();
         
-        Glycoprotein saved = addGlycoprotein(gp, user, glycoproteinRepository);
+        Glycoprotein saved = addGlycoprotein(gp, user, glycoproteinRepository, glycanManager);
     	return new ResponseEntity<>(new SuccessResponse<Glycoprotein>(saved, "glycoprotein added"), HttpStatus.OK);
     }
     
-    public static Glycoprotein addGlycoprotein (GlycoproteinView gp, UserEntity user, GlycoproteinRepository glycoproteinRepository) {
+    public static Glycoprotein addGlycoprotein (GlycoproteinView gp, UserEntity user, GlycoproteinRepository glycoproteinRepository, GlycanManager glycanManager) {
     	if (gp.getName() != null && !gp.getName().isEmpty()) {
 	       	 // check if duplicate
 	       	List<Glycoprotein> existing = glycoproteinRepository.findAllByNameAndUser(gp.getName(), user);
@@ -2333,7 +2338,7 @@ public class DataController {
 	   	glycoprotein.setUniprotId(gp.getUniprotId());
 	   	glycoprotein.setSequence(gp.getSequence());
 	   	glycoprotein.setSequenceVersion(gp.getSequenceVersion());
-	   	glycoprotein.setTags(gp.getTags());
+	   	//glycoprotein.setTags(gp.getTags());
 	   	glycoprotein.setUser(user);
 	   	glycoprotein.setDateCreated(new Date());
 	   	glycoprotein.setSites(new ArrayList<>());
@@ -2371,6 +2376,13 @@ public class DataController {
 	   		}
 	   	}
 	   	Glycoprotein saved = glycoproteinRepository.save(glycoprotein);
+	   	
+	   	ArrayList<Glycoprotein> allAdded = new ArrayList<>();
+        allAdded.add(saved);
+        
+	   	for (GlycanTag tag: gp.getTags()) {
+        	glycanManager.addTagToGlycoproteins(allAdded, tag.getLabel(), user);
+        }
 	   	return saved;
     }
     
@@ -2899,14 +2911,26 @@ public class DataController {
 	        @RequestBody
     		FileWrapper fileWrapper, 
     		@Parameter(required=true, name="filetype", description="type of the file", schema = @Schema(type = "string",
-    		allowableValues= {"GWS", "WURCS", "EXCEL", "PPCOMPOSITION, GLYCOGENIUSDB, GLYCOGENIUSRESULT"})) 
-	        @RequestParam(required=true, value="filetype") String fileType,
-	        @RequestParam(required=false, value="tag") String tag) {
+    		allowableValues= {"GWS", "WURCS", "EXCEL", "EXCEL-COMP", "PPCOMPOSITION, GLYCOGENIUSDB, GLYCOGENIUSRESULT"})) 
+	        @RequestParam(required=true, value="filetype") 
+    		String fileType,
+	        @RequestParam(required=false, value="tag") 
+    		String tag,
+	        @Parameter(required=false, description="composition type of the compositions in the file (EXCEL-COMP only)")
+	        @RequestParam(required=false, value="compositionType") 
+    		CompositionType compositionType,
+	        @Parameter(required=false, description="id of the composition format used in the file (EXCEL-COMP only)")
+	        @RequestParam(required=false, value="compositionFormatId") 
+    		Long compositionFormatId) {
     	
     	boolean glytoucanId = false;
+    	boolean excelComposition = false;
     	if (fileType != null && fileType.equalsIgnoreCase("Excel")) {
     		fileType = "WURCS";
     		glytoucanId = true;
+    	} else if (fileType != null && fileType.equalsIgnoreCase("Excel-Comp")) {
+    		fileType = "WURCS";         
+    		excelComposition = true;
     	}
     	
     	SequenceFormat format = SequenceFormat.valueOf(fileType);
@@ -2920,6 +2944,24 @@ public class DataController {
     			throw new BadRequestException ("There is an ongoing glycan upload process. Please wait for that to finish before uploading a new file");
     		}
     	}
+    	
+    	CompositionFormatDescriptor compositionFormat = null;
+    	if (excelComposition) {
+    		if (compositionFormatId == null) {
+    			throw new BadRequestException("A composition format must be selected");
+    		}
+    		if (compositionType == null) {
+    			compositionType = CompositionType.GLYGEN;
+    		}
+    		// only the user's own formats and the system formats may be used
+    		final UserEntity owner = user;
+    		compositionFormat = compositionRepository.findByIdAndUser(compositionFormatId, owner)
+    				.or(() -> compositionRepository.findByIdAndUser(compositionFormatId, null)
+    						.filter(f -> Boolean.TRUE.equals(f.getSystem())))
+    				.orElseThrow(() -> new BadRequestException("Composition format cannot be located for this user"));
+    	}
+    	final CompositionFormatDescriptor selectedFormat = compositionFormat;   // for use below
+    	final CompositionType selectedType = compositionType;
     	
 	    
 	    String fileFolder = uploadDir;
@@ -2963,18 +3005,22 @@ public class DataController {
                     	response = batchUploadService.addGlycanFromTextFile(fileContent, saved, user, format, ";", tag);
                     	break;
                     case WURCS:
-                    	if (glytoucanId) {
+                    	if (excelComposition) {
+                    		response = batchUploadService.addGlycanFromExcelCompositionFile(newFile, saved, user,
+                    				fileWrapper.getExcelParameters(), tag, selectedType, selectedFormat);
+                    	} else if (glytoucanId) {
                     		response = batchUploadService.addGlycanFromExcelFile(newFile, saved, user, fileWrapper.getExcelParameters(), tag);
                     	} else {
                     		response = batchUploadService.addGlycanFromTextFile(fileContent, saved, user, format, "\\n", tag);
                     	}
+                    	
                     	break;
                     case PPCOMPOSITION:
                     	response = batchUploadService.addGlycanFromTextFile(fileContent, saved, user, format, "\\n", tag);
                     	break;
                     case GLYCOGENIUSDB:
                     case GLYCOGENIUSRESULT:
-                    	response = batchUploadService.addGlycanFromGlycoGeniusFile(newFile, saved, user, fileWrapper.getExcelParameters(), tag, format);
+                    	response = batchUploadService.addGlycanFromGlycoGeniusFile(newFile, saved, user, fileWrapper.getExcelParameters(), tag, format, compositionType);
                     	break;
 					default:
 						break;
@@ -3151,7 +3197,7 @@ public class DataController {
 			@RequestParam (required=false, value="glycanorder", defaultValue="ALTERNATIVE")
 			MultipleGlycanOrder multipleGlycanOrder,
 			@Parameter(required=false, name="compositiontype", description="format for the compositions", schema = @Schema(type = "string",
-    		allowableValues= {"BYONIC", "COMPACT"})) 
+    		allowableValues= {"BASE", "GLYGEN", "DEFINED"})) 
     		@RequestParam(required=false, value="compositiontype")
     		CompositionType compType) {
     	
@@ -3229,13 +3275,17 @@ public class DataController {
         try {    
             CompletableFuture<SuccessResponse<BatchUploadEntity>> response = null;
             if (fileType.equalsIgnoreCase("byonic")) {
-            	List<CompositionFormatDescriptor> b = compositionRepository.findByNameEqualsIgnoreCaseAndUser("byonic format", user);
+            	List<CompositionFormatDescriptor> b = compositionRepository.findByNameEqualsIgnoreCaseAndSystem("byonic format", true);
             	if (b.isEmpty()) {
             		// error, cannot find the required system format
             		throw new RuntimeException("System defined byonic format does not exist!");
             	}
-            	response = batchUploadService.addGlycoproteinFromByonicFile(newFile, result, user, ",", tag, multipleGlycanOrder, b.get(0));
-            } else if (fileType.equalsIgnoreCase("excel")) {
+            	response = batchUploadService.addGlycoproteinFromByonicFile(newFile, result, user, ",", tag, multipleGlycanOrder, b.get(0), compType);
+            } 
+            
+            //TODO if we decide to implement excel type, we need to add CompositionFormat identifier to determine the format,
+            // do not use CompositionType for that purpose
+            /* else if (fileType.equalsIgnoreCase("excel")) {
             	CompositionFormatDescriptor compFormat = null;
             	switch (compType) {
 				case BYONIC:
@@ -3258,7 +3308,7 @@ public class DataController {
 					break;
             	}
             	response = batchUploadService.addGlycoproteinFromExcelFile(newFile, result, user, tag, compType, compFormat);
-            }
+            }*/
             
             response.whenComplete((resp, e) -> {
             	if (e != null) {
@@ -4139,18 +4189,9 @@ public class DataController {
         Sugar sugar = null;
         try {
             switch (g.getFormat()) {
-            case PPCOMPOSITION:
-            	String output = ProteinProspector.parseModification(g.getSequence().trim());
-            	try {
-	            	Composition compo = CompositionUtils.parse(output);
-	     	       	String wurcs = CompositionConverter.toWURCS(compo);
-			        wurcs = SequenceUtils.toUnknownForm(wurcs);
-			        glycan.setWurcs(wurcs);
-	        	} catch (Exception e) {
-            		throw new IllegalArgumentException("ProteinProspector sequence is not valid. Reason: " + e.getMessage());
-            	}
-            	
-            	// recode the sequence
+            case WURCS:
+                glycan.setWurcs(g.getSequence().trim());
+                // recode the sequence
                 WURCSValidator validator = new WURCSValidator();
                 validator.start(glycan.getWurcs());
                 if (validator.getReport().hasError()) {
@@ -4169,35 +4210,8 @@ public class DataController {
                         glycan.setError("Could not calculate mass. Reason: " + e.getMessage());
                     }
                 }
-            	
-            	List<Glycan> existing = glycanRepository.findByWurcsIgnoreCaseAndUser(glycan.getWurcs(), user);
-                if (existing != null && existing.size() > 0) {
-                    throw new DuplicateException ("There is already a glycan with WURCS " + glycan.getWurcs(), null, existing.get(0));
-                }
-                break;
-            case WURCS:
-                glycan.setWurcs(g.getSequence().trim());
-                // recode the sequence
-                validator = new WURCSValidator();
-                validator.start(glycan.getWurcs());
-                if (validator.getReport().hasError()) {
-                    String errorMessage = "";
-                    for (String error: validator.getReport().getErrors()) {
-                        errorMessage += error + ", ";
-                    }
-                    errorMessage = errorMessage.substring(0, errorMessage.lastIndexOf(","));
-                    throw new IllegalArgumentException ("WURCS parse error. Details: " + errorMessage);
-                } else {
-                    glycan.setWurcs(validator.getReport().getStandardString());
-                    try {
-                    	glycan.setMass(SequenceUtils.computeMassFromWurcs(glycan.getWurcs()));
-                    } catch (Exception e) {
-                        logger.error("could not calculate mass for wurcs sequence ", e);
-                        glycan.setError("Could not calculate mass. Reason: " + e.getMessage());
-                    }
-                }
                 
-                existing = glycanRepository.findByWurcsIgnoreCaseAndUser(glycan.getWurcs(), user);
+                List<Glycan> existing = glycanRepository.findByWurcsIgnoreCaseAndUser(glycan.getWurcs(), user);
                 if (existing != null && existing.size() > 0) {
                     throw new DuplicateException ("There is already a glycan with WURCS " + glycan.getWurcs(), null, existing.get(0));
                 }
