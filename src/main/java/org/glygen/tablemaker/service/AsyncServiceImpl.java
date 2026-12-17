@@ -82,6 +82,9 @@ public class AsyncServiceImpl implements AsyncService {
     
     @Value("${glygen.glymage}")
 	String glymage;
+    
+    @Value("${glytoucan.register}")
+    boolean REGISTER = true;
 	
 	GlycanTypes glycanTypeList;
 	
@@ -136,7 +139,7 @@ public class AsyncServiceImpl implements AsyncService {
                 	g.setFormat(format);
                 	g.setSequence(sequence);
                 	Glycan glycan = new Glycan();
-                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
                 	// save the glycan
                     glycan.setDateCreated(new Date());
                     glycan.setUser(user);
@@ -234,7 +237,7 @@ public class AsyncServiceImpl implements AsyncService {
 	                	Glycan glycan = new Glycan();
 	                	glycan.setGlytoucanID(glytoucanIdCell.getStringCellValue().trim());
 	                	glycan.setStatus(RegistrationStatus.ALREADY_IN_GLYTOUCAN);
-	                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+	                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
 	                	// save the glycan
 	                    glycan.setDateCreated(new Date());
 	                    glycan.setUser(user);
@@ -334,7 +337,7 @@ public class AsyncServiceImpl implements AsyncService {
 					g.setFormat(SequenceFormat.WURCS);
 					g.setSequence(strWURCS);
 					Glycan glycan = new Glycan();
-					DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+					DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
 					glycan.setDateCreated(new Date());
 					glycan.setUser(user);
 					Glycan added = glycanManager.addUploadToGlycan(glycan, upload, true, user);
@@ -425,7 +428,7 @@ public class AsyncServiceImpl implements AsyncService {
 			                	g.setFormat(SequenceFormat.WURCS);
 			                	g.setSequence(strWURCS);
 			                	Glycan glycan = new Glycan();
-			                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+			                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
 			                	// save the glycan
 			                    glycan.setDateCreated(new Date());
 			                    glycan.setUser(user);
@@ -627,7 +630,7 @@ public class AsyncServiceImpl implements AsyncService {
         	                	g.setFormat(SequenceFormat.WURCS);
         	                	g.setSequence(strWURCS);
         	                	Glycan glycan = new Glycan();
-        	                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+        	                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
         	                	// save the glycan
         	                    glycan.setDateCreated(new Date());
         	                    glycan.setUser(user);
@@ -1143,7 +1146,7 @@ public class AsyncServiceImpl implements AsyncService {
                 	g.setFormat(SequenceFormat.WURCS);
                 	g.setSequence(strWURCS);
                 	Glycan glycan = new Glycan();
-                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, true);
+                	DataController.parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
                 	// save the glycan
                     glycan.setDateCreated(new Date());
                     glycan.setUser(user);

@@ -2019,7 +2019,7 @@ public class DataController {
             glycan.setStatus(RegistrationStatus.ALREADY_IN_GLYTOUCAN);
             
         } else if (g.getSequence() != null && !g.getSequence().trim().isEmpty()){ 
-            parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user);
+            parseAndRegisterGlycan(glycan, g, glycanRepository, errorReportingService, user, !REGISTER);
         } else { // composition
             try { 
                 boolean doNotRegister = !REGISTER;

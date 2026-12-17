@@ -121,6 +121,12 @@
 		  <groupId>org.eurocarbdb</groupId>
 		  <artifactId>MolecularFramework</artifactId>
 		  <version>1.0.1</version>
+		  <exclusions>
+	        <exclusion>
+	            <groupId>xerces</groupId>
+	            <artifactId>xercesImpl</artifactId>
+	        </exclusion>
+		  </exclusions>
 		</dependency>
         <dependency>
             <groupId>org.eurocarbdb.glycanbuilder</groupId>
