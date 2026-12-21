@@ -628,6 +628,7 @@ public class DataController {
                 		// API failure
                 		if (e.getCause() != null) logger.error(e.getMessage(), e.getCause());
                 		else logger.error(e.getMessage());
+                		break;  // don't try the others if API is not working
                 	}
                 	// save glycan with the updated information
                 	glycanRepository.save(g);
