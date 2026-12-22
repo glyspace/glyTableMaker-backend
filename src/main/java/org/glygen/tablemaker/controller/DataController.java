@@ -68,13 +68,7 @@ import org.glycoinfo.WURCSFramework.io.GlycoCT.WURCSExporterGlycoCT;
 import org.glycoinfo.WURCSFramework.util.WURCSException;
 import org.glycoinfo.WURCSFramework.util.WURCSFactory;
 import org.glycoinfo.WURCSFramework.util.exchange.WURCSExchangeException;
-import org.glycoinfo.WURCSFramework.util.subsumption.WURCSSubsumptionConverter;
 import org.glycoinfo.WURCSFramework.util.validation.WURCSValidator;
-import org.glycoinfo.WURCSFramework.wurcs.array.LIN;
-import org.glycoinfo.WURCSFramework.wurcs.array.MS;
-import org.glycoinfo.WURCSFramework.wurcs.array.RES;
-import org.glycoinfo.WURCSFramework.wurcs.array.UniqueRES;
-import org.glycoinfo.WURCSFramework.wurcs.array.WURCSArray;
 import org.glycoinfo.application.glycanbuilder.converterWURCS2.WURCS2Parser;
 import org.glygen.tablemaker.exception.BadRequestException;
 import org.glygen.tablemaker.exception.BatchUploadException;
@@ -103,6 +97,7 @@ import org.glygen.tablemaker.persistence.dao.GlycanImageRepository;
 import org.glygen.tablemaker.persistence.dao.GlycanRepository;
 import org.glygen.tablemaker.persistence.dao.GlycanSpecifications;
 import org.glygen.tablemaker.persistence.dao.GlycanTagRepository;
+import org.glygen.tablemaker.persistence.dao.GlycancodeFormatRepository;
 import org.glygen.tablemaker.persistence.dao.GlycoproteinRepository;
 import org.glygen.tablemaker.persistence.dao.GlycoproteinSpecification;
 import org.glygen.tablemaker.persistence.dao.NamespaceRepository;
@@ -118,6 +113,7 @@ import org.glygen.tablemaker.persistence.glycan.CompositionType;
 import org.glygen.tablemaker.persistence.glycan.Datatype;
 import org.glygen.tablemaker.persistence.glycan.Glycan;
 import org.glygen.tablemaker.persistence.glycan.GlycanCartoon;
+import org.glygen.tablemaker.persistence.glycan.GlycanCodeFormatDescriptor;
 import org.glygen.tablemaker.persistence.glycan.GlycanFileFormat;
 import org.glygen.tablemaker.persistence.glycan.GlycanInCollection;
 import org.glygen.tablemaker.persistence.glycan.GlycanInFile;
@@ -169,8 +165,8 @@ import org.glygen.tablemaker.view.dto.GlycanTagDTO;
 import org.glygen.tablemaker.view.dto.GlycoproteinDTO;
 import org.glygen.tablemaker.view.dto.SiteDTO;
 import org.glyspace.glytablemaker.composition.CompositionFormat;
-import org.glyspace.glytablemaker.composition.CompositionParser;
-import org.glyspace.glytablemaker.composition.ResidueType;
+import org.glyspace.glytablemaker.composition.GlycanCodeFormat;
+import org.glyspace.glytablemaker.composition.GlycanCodeParser;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -273,6 +269,7 @@ public class DataController {
 	final private SettingRepository settingRepository;
 	final private NamespaceRepository namespaceRepository;
 	final private CompositionFormatRepository compositionRepository;
+	final private GlycancodeFormatRepository gcodeFormatRepository;
     
     @Value("${spring.file.imagedirectory}")
     String imageLocation;
@@ -302,7 +299,7 @@ public class DataController {
     		GlycoproteinRepository glycoproteinRepository, BatchUploadJobRepository batchUploadJobRepository, 
     		ErrorReportingService errorReportingService, GlycanTagRepository glycanTagRepository, 
     		CollectionTagRepository collectionTagRepository, SettingRepository settingRepository, 
-    		NamespaceRepository namespaceRepository, CompositionFormatRepository compositionRepository) {
+    		NamespaceRepository namespaceRepository, CompositionFormatRepository compositionRepository, GlycancodeFormatRepository gcodeFormatRepository) {
         this.glycanRepository = glycanRepository;
 		this.glycanTagRepository = glycanTagRepository;
 		this.collectionRepository = collectionRepository;
@@ -321,6 +318,7 @@ public class DataController {
 		this.settingRepository = settingRepository;
 		this.namespaceRepository = namespaceRepository;
 		this.compositionRepository = compositionRepository;
+		this.gcodeFormatRepository = gcodeFormatRepository;
     }
     
     private UserEntity currentUser () {
@@ -370,6 +368,19 @@ public class DataController {
         return new ResponseEntity<>(new SuccessResponse<List<CompositionFormatView>>(dto, "composition formats gathered"), HttpStatus.OK);
     }
     
+    @Operation(summary = "Get system and user defined glycan code formats available for the given user", security = { @SecurityRequirement(name = "bearer-key") })
+    @GetMapping("/getglycancodeformats")
+    public ResponseEntity<SuccessResponse<List<CompositionFormatView>>> getGlycanCodeFormats() {
+        UserEntity user = currentUser();
+        List<GlycanCodeFormatDescriptor> formats = new ArrayList<>(gcodeFormatRepository.findBySystem(true));
+        formats.addAll(gcodeFormatRepository.findByUser(user));
+        List<CompositionFormatView> dto = new ArrayList<>();
+        for (GlycanCodeFormatDescriptor desc: formats) {
+        	dto.add (new CompositionFormatView (desc.getId(), desc.getName(), desc.getDescription(), desc.getExample(), desc.getSystem(), desc.getDateCreated(), desc.getDateModified()));
+        }
+        return new ResponseEntity<>(new SuccessResponse<List<CompositionFormatView>>(dto, "glycan code formats gathered"), HttpStatus.OK);
+    }
+    
     @Operation(summary = "Get given composition format details for the given user", security = { @SecurityRequirement(name = "bearer-key") })
     @GetMapping("/getcompositionformat/{id}")
     public ResponseEntity<SuccessResponse<CompositionFormatView>> getCompositionFormatById(
@@ -392,6 +403,30 @@ public class DataController {
         }
     }
     
+    @Operation(summary = "Get given glycan code format details for the given user", security = { @SecurityRequirement(name = "bearer-key") })
+    @GetMapping("/getglycancodeformat/{id}")
+    public ResponseEntity<SuccessResponse<CompositionFormatView>> getGlycanCodeFormatById(
+    		@Parameter(required=true, description="id of the composition format to be retrieved") 
+    		@PathVariable("id") Long id) {
+        UserEntity user = currentUser();
+        Optional<GlycanCodeFormatDescriptor> format = gcodeFormatRepository.findByIdAndUser(id, user);
+        if (format.isEmpty()) {
+        	// check system ones
+        	format = gcodeFormatRepository.findByIdAndUser(id, null);
+        	if (format.isEmpty())
+        		throw new EntityNotFoundException("Composition format descriptor with the given id " + id + " does not exists!");
+        }
+        GlycanCodeFormatDescriptor f = format.get();
+        if (f.getUser() == null || Objects.equals(f.getUser().getUserId(), user.getUserId())) {
+        	CompositionFormatView dto = new CompositionFormatView(f.getId(), f.getName(), f.getDescription(), f.getExample(),
+                    f.getSystem(), f.getDateCreated(), f.getDateModified());
+            dto.setDefinition(f.getDefinition());
+        	return new ResponseEntity<>(new SuccessResponse<CompositionFormatView>(dto, "composition formats gathered"), HttpStatus.OK);
+        } else {
+        	throw new AccessDeniedException("User " + user.getUsername() + " does not have access to the composition descriptor " + id);
+        }
+    }
+    
     private String validateFormatName(String rawName, Long currentId, UserEntity user, List<String> errors) {
         String name = rawName == null ? "" : rawName.trim();
         if (name.isEmpty()) {
@@ -404,6 +439,26 @@ public class DataController {
         if (system != null) sameName.addAll(system);
         if (own != null) sameName.addAll(own);
         for (CompositionFormatDescriptor d : sameName) {
+            if (!Objects.equals(d.getId(), currentId)) {      // the format being edited may keep its own name
+                errors.add("There is already a composition format with the name \"" + name + "\"");
+                break;
+            }
+        }
+        return name;
+    }
+    
+    private String validateGlycanCodeName(String rawName, Long currentId, UserEntity user, List<String> errors) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) {
+            errors.add("Name is required");
+            return name;
+        }
+        List<GlycanCodeFormatDescriptor> sameName = new ArrayList<>();
+        List<GlycanCodeFormatDescriptor> system = gcodeFormatRepository.findByNameEqualsIgnoreCaseAndSystem(name, true);
+        List<GlycanCodeFormatDescriptor> own = gcodeFormatRepository.findByNameEqualsIgnoreCaseAndUser(name, user);
+        if (system != null) sameName.addAll(system);
+        if (own != null) sameName.addAll(own);
+        for (GlycanCodeFormatDescriptor d : sameName) {
             if (!Objects.equals(d.getId(), currentId)) {      // the format being edited may keep its own name
                 errors.add("There is already a composition format with the name \"" + name + "\"");
                 break;
@@ -438,6 +493,40 @@ public class DataController {
     	return new ResponseEntity<>(new SuccessResponse<CompositionFormatView>(toView(saved), "composition format created"), HttpStatus.OK);
     }
     
+    @Operation(summary = "Add a new glycan code format for the user", security = { @SecurityRequirement(name = "bearer-key") })
+    @PostMapping("/addglycancodeformat")
+    public ResponseEntity<SuccessResponse<CompositionFormatView>> addGlycanCodeFormat(@Valid @RequestBody CompositionFormatView format) {
+    	UserEntity user = currentUser();
+    	List<String> errors = new ArrayList<>();
+        String name = validateGlycanCodeName(format.getName(), null, user, errors);
+        
+        GlycanCodeFormat parsed = null;
+        try {
+            parsed = objectMapper.treeToValue(format.getDefinition(), GlycanCodeFormat.class);
+            errors.addAll(GlycanCodeParser.check(parsed));
+        } catch (JsonProcessingException e) {
+            errors.add("Glycan code definition is not valid: " + e.getMessage());
+        }
+           
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("; ", errors));
+        }
+        
+        GlycanCodeFormatDescriptor newFormat = new GlycanCodeFormatDescriptor();   // id, system and user are never taken from the client
+	    newFormat.setDateCreated(new Date());
+	    newFormat.setName(name);
+	    newFormat.setDescription(blankToNull(format.getDescription()));
+	    newFormat.setExample(format.getExample());
+	    newFormat.setDefinition(objectMapper.valueToTree(parsed));
+	    newFormat.setSystem(false);
+	    newFormat.setUser(user);
+	    GlycanCodeFormatDescriptor f = gcodeFormatRepository.save(newFormat);
+	    CompositionFormatView dto = new CompositionFormatView(f.getId(), f.getName(), f.getDescription(), f.getExample(),
+                f.getSystem(), f.getDateCreated(), f.getDateModified());
+        dto.setDefinition(f.getDefinition());
+    	return new ResponseEntity<>(new SuccessResponse<CompositionFormatView>(dto, "composition format created"), HttpStatus.OK);
+    }
+    
     @Operation(summary = "Update an existing composition format for the user", security = { @SecurityRequirement(name = "bearer-key") })
     @PostMapping("/updatecompositionformat")
     public ResponseEntity<SuccessResponse<CompositionFormatView>> updateCompositionFormat(@Valid @RequestBody CompositionFormatView format) {
@@ -466,11 +555,50 @@ public class DataController {
         
     }
     
+    @Operation(summary = "Update an existing glycan code format for the user", security = { @SecurityRequirement(name = "bearer-key") })
+    @PostMapping("/updateglycancodeformat")
+    public ResponseEntity<SuccessResponse<CompositionFormatView>> updateGlycanCodeFormat(@Valid @RequestBody CompositionFormatView format) {
+    	UserEntity user = currentUser();
+    	// find the existing format 
+    	if (format.getId() == null) throw new BadRequestException("Composition format should have an existing id for it to be updated");
+    	Optional<GlycanCodeFormatDescriptor> f = gcodeFormatRepository.findByIdAndUser(format.getId(), user);
+        if (f.isEmpty()) {
+        	throw new DataNotFoundException("Glycan code format cannot be found in the system for the given user " + user.getUsername());
+        }
+        GlycanCodeFormatDescriptor existing = f.get();
+        List<String> errors = new ArrayList<>();
+        String name = validateGlycanCodeName(format.getName(), existing.getId(), user, errors);
+        
+        GlycanCodeFormat parsed = null;
+        try {
+            parsed = objectMapper.treeToValue(format.getDefinition(), GlycanCodeFormat.class);
+            errors.addAll(GlycanCodeParser.check(parsed));
+        } catch (JsonProcessingException e) {
+            errors.add("Glycan code definition is not valid: " + e.getMessage());
+        }
+           
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("; ", errors));
+        }
+ 
+        existing.setDateModified(new Date());
+        existing.setName(name);
+        existing.setDescription(blankToNull(format.getDescription()));
+        existing.setExample(format.getExample());
+        existing.setDefinition(objectMapper.valueToTree(parsed));
+        GlycanCodeFormatDescriptor f1 = gcodeFormatRepository.save(existing);
+        CompositionFormatView dto = new CompositionFormatView(f1.getId(), f1.getName(), f1.getDescription(), f1.getExample(),
+                f1.getSystem(), f1.getDateCreated(), f1.getDateModified());
+        dto.setDefinition(f1.getDefinition());
+        return new ResponseEntity<>(new SuccessResponse<CompositionFormatView>(dto, "composition format updated"), HttpStatus.OK);
+        
+    }
+    
     @Operation(summary = "Delete the given composition format", security = { @SecurityRequirement(name = "bearer-key") })
     @RequestMapping(value="deletecompositionformat/{id}", method = RequestMethod.DELETE)
-    @ApiResponses (value ={@ApiResponse(responseCode="200", description="file upload deleted successfully"), 
+    @ApiResponses (value ={@ApiResponse(responseCode="200", description="composition format deleted successfully"), 
             @ApiResponse(responseCode="401", description="Unauthorized"),
-            @ApiResponse(responseCode="403", description="Not enough privileges to delete file uploads"),
+            @ApiResponse(responseCode="403", description="Not enough privileges to delete composition formats"),
             @ApiResponse(responseCode="415", description="Media type is not supported"),
             @ApiResponse(responseCode="500", description="Internal Server Error")})
     public ResponseEntity<SuccessResponse<Long>> deleteCompositionFormat (
@@ -491,6 +619,33 @@ public class DataController {
         compositionRepository.delete(toDelete);
         return new ResponseEntity<>(new SuccessResponse<Long>(id, "Composition format deleted successfully"), HttpStatus.OK);
     }
+    
+    @Operation(summary = "Delete the given glycan code format", security = { @SecurityRequirement(name = "bearer-key") })
+    @RequestMapping(value="deleteglycancodeformat/{id}", method = RequestMethod.DELETE)
+    @ApiResponses (value ={@ApiResponse(responseCode="200", description="glycan code format deleted successfully"), 
+            @ApiResponse(responseCode="401", description="Unauthorized"),
+            @ApiResponse(responseCode="403", description="Not enough privileges to delete glycan code formats"),
+            @ApiResponse(responseCode="415", description="Media type is not supported"),
+            @ApiResponse(responseCode="500", description="Internal Server Error")})
+    public ResponseEntity<SuccessResponse<Long>> deleteGlycanCodeFormat (
+            @Parameter(required=true, description="id of the glycan code format to delete") 
+            @PathVariable("id") Long id) {
+        
+    	UserEntity user = currentUser();
+        Optional<GlycanCodeFormatDescriptor> found = gcodeFormatRepository.findByIdAndUser(id, user);
+        if (found.isEmpty()) {
+        	throw new IllegalArgumentException("Could not find composition format with the given id (" + id + ") for this user");
+        }
+        
+        GlycanCodeFormatDescriptor toDelete = found.get();
+        if (toDelete.getSystem() != null && toDelete.getSystem()) {
+        	// should never happen since we search by user
+        	throw new AccessDeniedException("The user is not allowed to delete system defined formats");
+        }
+        gcodeFormatRepository.delete(toDelete);
+        return new ResponseEntity<>(new SuccessResponse<Long>(id, "Glycan code format deleted successfully"), HttpStatus.OK);
+    }
+
     
     @Operation(summary = "Get glycans", security = { @SecurityRequirement(name = "bearer-key") })
     @GetMapping("/getglycans")
@@ -2042,7 +2197,9 @@ public class DataController {
 	                	strWURCS= getWurcsFromComposition (g.getCompositionFormat(), 
 	                			g.getComposition(), compositionType, user);
                 	}
-                } else {  // this is coming from composition visual selection, directly in WURCS composition string (composition converter's expected format)
+                } else if (g.getGlycanCodeFormat() != null) {
+                	strWURCS = getWurcsFromGlycanCode (g.getGlycanCodeFormat(), g.getComposition(), compositionType, user);
+            	} else {  // this is coming from composition visual selection, directly in WURCS composition string (composition converter's expected format)
 	                switch (compositionType) {
 	                case BASE:
 	                	Composition compo = CompositionUtils.parse(g.getComposition().trim());
@@ -2150,7 +2307,39 @@ public class DataController {
         return new ResponseEntity<>(new SuccessResponse<Glycan>(glycan, "glycan added"), HttpStatus.OK);
     }
     
-    private String getWurcsFromComposition(
+    private String getWurcsFromGlycanCode(GlycanCodeFormatDescriptor glycanCodeFormat, String composition,
+			CompositionType compositionType, UserEntity user) throws CompositionParseException {
+    	final Long selectedId = glycanCodeFormat.getId();
+        final String selectedName = glycanCodeFormat.getName();
+        
+        GlycanCodeFormatDescriptor format = null;
+        if (selectedId != null) {
+            format = gcodeFormatRepository.findByIdAndUser(selectedId, user)
+                    .or(() -> gcodeFormatRepository.findByIdAndUser(selectedId, null)   // system formats have no user
+                            .filter(f -> Boolean.TRUE.equals(f.getSystem())))
+                    .orElse(null);
+        } else if (selectedName != null && !selectedName.trim().isEmpty()) {
+            List<GlycanCodeFormatDescriptor> own = gcodeFormatRepository.findByNameEqualsIgnoreCaseAndUser(selectedName.trim(), user);
+            if (own != null && !own.isEmpty()) {
+                format = own.get(0);
+            } else {
+                List<GlycanCodeFormatDescriptor> system = gcodeFormatRepository.findByNameEqualsIgnoreCaseAndSystem(selectedName.trim(), true);
+                if (system != null && !system.isEmpty()) {
+                    format = system.get(0);
+                }
+            }
+        }
+        if (format == null) {
+            // error, cannot locate the format used
+            throw new IllegalArgumentException("Composition format " + (selectedName != null ? selectedName : selectedId)
+                    + " cannot be located for this user");
+        }
+        
+        return SequenceUtils.getWurcsGlycanCode(composition, compositionType, format);
+        
+	}
+
+	private String getWurcsFromComposition(
     		CompositionFormatDescriptor compositionFormatDescriptor, 
     		String composition,
     		CompositionType type,

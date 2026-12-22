@@ -50,9 +50,12 @@ import org.glygen.tablemaker.exception.GlytoucanFailedException;
 import org.glygen.tablemaker.persistence.glycan.CompositionFormatDescriptor;
 import org.glygen.tablemaker.persistence.glycan.CompositionType;
 import org.glygen.tablemaker.persistence.glycan.Glycan;
+import org.glygen.tablemaker.persistence.glycan.GlycanCodeFormatDescriptor;
 import org.glygen.tablemaker.persistence.glycan.RegistrationStatus;
 import org.glyspace.glytablemaker.composition.CompositionFormat;
 import org.glyspace.glytablemaker.composition.CompositionParser;
+import org.glyspace.glytablemaker.composition.GlycanCodeFormat;
+import org.glyspace.glytablemaker.composition.GlycanCodeParser;
 import org.grits.toolbox.util.structure.glycan.count.GlycanCompositionCountOperator;
 import org.grits.toolbox.util.structure.glycan.count.SearchQueryItem;
 import org.grits.toolbox.util.structure.glycan.filter.GlycanFilterException;
@@ -326,6 +329,27 @@ public class SequenceUtils {
         String wurcs = SequenceUtils.toWurcs(residues, composition, type);
         return wurcs;
     }
+    
+    public static String getWurcsGlycanCode (String composition, CompositionType type, GlycanCodeFormatDescriptor format) throws CompositionParseException {
+    	if (format == null) {
+    		throw new IllegalArgumentException("The definition of composition format is null");
+    	}
+    	GlycanCodeFormat compositionFormat;
+        try {
+            compositionFormat = objectMapper.treeToValue(format.getDefinition(), GlycanCodeFormat.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("The definition of glycan code format " + format.getName() + " cannot be read", e);
+        }
+
+        final GlycanCodeParser parser = new GlycanCodeParser();
+        Map<org.glyspace.glytablemaker.composition.ResidueType, Integer> residues = parser.parse(composition.trim(), compositionFormat);
+        if (residues == null) {
+            throw new CompositionParseException("Glycan code " + composition + " cannot be resolved with glycan code format " + format.getName());
+        }
+
+        String wurcs = SequenceUtils.toWurcs(residues, composition, type);
+        return wurcs;
+    }    
 
     
    /* public static Composition getWurcsCompositionFromByonic (String sequence) throws DictionaryException, CompositionParseException {

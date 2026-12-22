@@ -2,6 +2,7 @@ package org.glygen.tablemaker.view;
 
 import org.glygen.tablemaker.persistence.glycan.CompositionFormatDescriptor;
 import org.glygen.tablemaker.persistence.glycan.CompositionType;
+import org.glygen.tablemaker.persistence.glycan.GlycanCodeFormatDescriptor;
 
 public class GlycanView {
     String sequence;
@@ -10,6 +11,7 @@ public class GlycanView {
     String composition;
     CompositionType type;
     CompositionFormatDescriptor compositionFormat;
+    GlycanCodeFormatDescriptor glycanCodeFormat;
     
     /**
      * @return the sequence
@@ -70,5 +72,11 @@ public class GlycanView {
 	}
 	public void setCompositionFormat(CompositionFormatDescriptor compositionFormat) {
 		this.compositionFormat = compositionFormat;
+	}
+	public GlycanCodeFormatDescriptor getGlycanCodeFormat() {
+		return glycanCodeFormat;
+	}
+	public void setGlycanCodeFormat(GlycanCodeFormatDescriptor glycanCodeFormat) {
+		this.glycanCodeFormat = glycanCodeFormat;
 	}
 }

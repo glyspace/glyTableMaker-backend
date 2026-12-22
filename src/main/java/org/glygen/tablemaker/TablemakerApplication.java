@@ -8,9 +8,13 @@ import java.util.Map;
 import org.glygen.tablemaker.config.NamespaceHandler;
 import org.glygen.tablemaker.persistence.RoleEntity;
 import org.glygen.tablemaker.persistence.dao.CompositionFormatRepository;
+import org.glygen.tablemaker.persistence.dao.GlycancodeFormatRepository;
 import org.glygen.tablemaker.persistence.dao.RoleRepository;
 import org.glygen.tablemaker.persistence.glycan.CompositionFormatDescriptor;
+import org.glygen.tablemaker.persistence.glycan.GlycanCodeFormatDescriptor;
 import org.glyspace.glytablemaker.composition.CompositionFormat;
+import org.glyspace.glytablemaker.composition.DefaultGlycanCodeFormats;
+import org.glyspace.glytablemaker.composition.GlycanCodeFormat;
 import org.glyspace.glytablemaker.composition.ResidueType;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +38,9 @@ public class TablemakerApplication {
     
     @Autowired
     CompositionFormatRepository compFormatRepository;
+    
+    @Autowired
+    GlycancodeFormatRepository gcodeFormatRepository;
     
     @Autowired
     ObjectMapper mapper;
@@ -132,6 +139,40 @@ public class TablemakerApplication {
         	JsonNode node = mapper.valueToTree(single);
         	format.setDefinition(node);
         	compFormatRepository.save(format);
+        }
+        
+        List<GlycanCodeFormatDescriptor> gcFormats = gcodeFormatRepository.findByNameEqualsIgnoreCaseAndSystem("nist", true);
+        if (gcFormats == null || gcFormats.size() == 0) {
+        	GlycanCodeFormat nist = DefaultGlycanCodeFormats.nist();
+        	GlycanCodeFormatDescriptor nistFormat = new GlycanCodeFormatDescriptor();
+        	JsonNode node = mapper.valueToTree(nist);
+        	nistFormat.setDefinition(node);
+        	nistFormat.setName("NIST");
+        	nistFormat.setDescription("In-Depth Characterization and Spectral Library Building of Glycopeptides in the Tryptic Digest of a Monoclonal Antibody Using 1D and 2D LC-MS/MS\n"
+        			+ "PMID: 26990841");
+        	nistFormat.setDateCreated(new Date());
+        	nistFormat.setExample("G43100");
+        	nistFormat.setSystem(true);
+        	nistFormat.setUser(null);
+        	
+        	gcodeFormatRepository.save(nistFormat);
+        }
+        
+        gcFormats = gcodeFormatRepository.findByNameEqualsIgnoreCaseAndSystem("lebrilla", true);
+        if (gcFormats == null || gcFormats.size() == 0) {
+        	GlycanCodeFormat lebrilla = DefaultGlycanCodeFormats.lebrilla();
+        	GlycanCodeFormatDescriptor lebrillaFormat = new GlycanCodeFormatDescriptor();
+        	JsonNode node = mapper.valueToTree(lebrilla);
+        	lebrillaFormat.setDefinition(node);
+        	lebrillaFormat.setName("Lebrilla");
+        	lebrillaFormat.setDescription("In-depth method for the characterization of glycosylation in manufactured recombinant monoclonal antibody drugs\n"
+        			+ "PMID: 24828102");
+        	lebrillaFormat.setDateCreated(new Date());
+        	lebrillaFormat.setExample("N43100");
+        	lebrillaFormat.setSystem(true);
+        	lebrillaFormat.setUser(null);
+        	
+        	gcodeFormatRepository.save(lebrillaFormat);
         }
 	}
 
